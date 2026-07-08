@@ -65,7 +65,9 @@ impl McpServerStore {
         let transport_config_str = server
             .transport_config
             .as_ref()
-            .map(|v| serde_json::to_string(v).unwrap());
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| PylosError::Internal(format!("Failed to serialize transport_config: {e}")))?;
 
         match &self.pool {
             DbPool::Sqlite(pool) => {
@@ -167,7 +169,9 @@ impl McpServerStore {
         let transport_config_str = server
             .transport_config
             .as_ref()
-            .map(|v| serde_json::to_string(v).unwrap());
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| PylosError::Internal(format!("Failed to serialize transport_config: {e}")))?;
 
         match &self.pool {
             DbPool::Sqlite(pool) => {
@@ -355,8 +359,12 @@ fn row_to_mcp_server_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<McpServer, 
     let env_vars = env_raw.and_then(|s| serde_json::from_str(&s).ok());
 
     let transport_config_raw: Option<String> = row.try_get("transport_config").ok().flatten();
-    let transport_config: Option<McpTransportConfig> =
-        transport_config_raw.and_then(|s| serde_json::from_str(&s).ok());
+    let transport_config: Option<McpTransportConfig> = transport_config_raw.and_then(|s| {
+        serde_json::from_str(&s).map_err(|e| {
+            tracing::warn!(error = %e, raw = %s, "Failed to deserialize transport_config, treating as None");
+            e
+        }).ok()
+    });
 
     Ok(McpServer {
         id: row
@@ -393,8 +401,12 @@ fn row_to_mcp_server_pg(row: &sqlx::postgres::PgRow) -> Result<McpServer, PylosE
     let env_vars = env_raw.and_then(|s| serde_json::from_str(&s).ok());
 
     let transport_config_raw: Option<String> = row.try_get("transport_config").ok().flatten();
-    let transport_config: Option<McpTransportConfig> =
-        transport_config_raw.and_then(|s| serde_json::from_str(&s).ok());
+    let transport_config: Option<McpTransportConfig> = transport_config_raw.and_then(|s| {
+        serde_json::from_str(&s).map_err(|e| {
+            tracing::warn!(error = %e, raw = %s, "Failed to deserialize transport_config, treating as None");
+            e
+        }).ok()
+    });
 
     Ok(McpServer {
         id: row
