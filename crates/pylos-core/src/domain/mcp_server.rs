@@ -1,4 +1,29 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
+
+/// Configuration de transport pour la connexion MCP réelle.
+/// Sérialisé en JSON dans la colonne `transport_config` (TEXT) en DB.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum McpTransportConfig {
+    Stdio {
+        command: String,
+        args: Vec<String>,
+        #[serde(default)]
+        env: HashMap<String, String>,
+    },
+    Http {
+        url: String,
+        #[serde(default)]
+        headers: HashMap<String, String>,
+    },
+    Sse {
+        url: String,
+        #[serde(default)]
+        headers: HashMap<String, String>,
+    },
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpServer {
@@ -11,6 +36,7 @@ pub struct McpServer {
     pub env_vars: Option<serde_json::Value>,
     pub virtual_key_id: Option<String>,
     pub team_id: Option<String>,
+    pub transport_config: Option<McpTransportConfig>,
     pub created_at: i64,
     pub updated_at: i64,
 }
