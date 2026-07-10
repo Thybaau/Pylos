@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::process::ExitStatus;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use pylos_core::PylosError;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
@@ -11,6 +12,7 @@ use tokio::sync::{Mutex, RwLock};
 use tokio::time::{timeout, Duration};
 
 use super::jsonrpc::{JsonRpcRequest, JsonRpcResponse};
+use super::transport_trait::McpTransport;
 use super::types::McpClientStatus;
 
 /// Default timeout for sending a request and waiting for its response.
@@ -337,5 +339,20 @@ impl StdioTransport {
                 msg
             ))),
         }
+    }
+}
+
+#[async_trait]
+impl McpTransport for StdioTransport {
+    async fn send_request(&self, request: &JsonRpcRequest) -> Result<JsonRpcResponse, PylosError> {
+        StdioTransport::send_request(self, request).await
+    }
+
+    async fn send_notification(&self, request: &JsonRpcRequest) -> Result<(), PylosError> {
+        StdioTransport::send_notification(self, request).await
+    }
+
+    async fn shutdown(&self) -> Result<(), PylosError> {
+        StdioTransport::shutdown(self).await
     }
 }

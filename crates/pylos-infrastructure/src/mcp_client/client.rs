@@ -1,12 +1,16 @@
 //! McpClient: high-level API for connecting to and interacting with MCP servers.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use pylos_core::PylosError;
 use tokio::sync::RwLock;
 
+use super::http_transport::{HttpConfig, HttpTransport};
 use super::jsonrpc::JsonRpcRequest;
+use super::sse_transport::{SseConfig, SseTransport};
 use super::transport::{StdioConfig, StdioTransport};
+use super::transport_trait::McpTransport;
 use super::types::{
     InitializeResult, McpClientStatus, McpToolResult, McpToolSchema, ToolsListResult,
 };
@@ -30,8 +34,8 @@ pub struct McpClient {
     pub tools: Vec<McpToolSchema>,
     /// Current connection status.
     status: Arc<RwLock<McpClientStatus>>,
-    /// Underlying stdio transport.
-    transport: StdioTransport,
+    /// Underlying transport (polymorphic: stdio, HTTP, SSE).
+    transport: Box<dyn McpTransport>,
 }
 
 impl McpClient {
@@ -52,7 +56,67 @@ impl McpClient {
         // Spawn the subprocess
         let transport = StdioTransport::spawn(&config, Arc::clone(&status)).await?;
 
-        // Perform MCP initialize handshake (AC1)
+        Self::initialize_handshake(server_id, server_name, Box::new(transport), status).await
+    }
+
+    /// Connect to an MCP server via Streamable HTTP transport (spec 2025-03-26).
+    ///
+    /// Creates an HTTP transport, performs the `initialize` handshake, and sends
+    /// `notifications/initialized`. The server's `Mcp-Session-Id` is captured
+    /// automatically and included in subsequent requests.
+    pub async fn connect_http(
+        server_id: impl Into<String>,
+        server_name: impl Into<String>,
+        url: impl Into<String>,
+        headers: HashMap<String, String>,
+    ) -> Result<Self, PylosError> {
+        let server_id = server_id.into();
+        let server_name = server_name.into();
+        let status = Arc::new(RwLock::new(McpClientStatus::Connected));
+
+        let config = HttpConfig {
+            url: url.into(),
+            headers,
+        };
+        let transport = HttpTransport::new(&config, Arc::clone(&status));
+
+        Self::initialize_handshake(server_id, server_name, Box::new(transport), status).await
+    }
+
+    /// Connect to an MCP server via legacy HTTP+SSE transport (spec 2024-11-05).
+    ///
+    /// Opens a GET SSE stream, waits for the `endpoint` event, then performs
+    /// the `initialize` handshake via POST. After this, the client is ready
+    /// for `list_tools` and `call_tool`.
+    pub async fn connect_sse(
+        server_id: impl Into<String>,
+        server_name: impl Into<String>,
+        url: impl Into<String>,
+        headers: HashMap<String, String>,
+    ) -> Result<Self, PylosError> {
+        let server_id = server_id.into();
+        let server_name = server_name.into();
+        let status = Arc::new(RwLock::new(McpClientStatus::Connected));
+
+        let config = SseConfig {
+            url: url.into(),
+            headers,
+        };
+        let transport = SseTransport::connect(&config, Arc::clone(&status)).await?;
+
+        Self::initialize_handshake(server_id, server_name, Box::new(transport), status).await
+    }
+
+    /// Perform the MCP initialize handshake on an already-connected transport.
+    ///
+    /// Sends `initialize` request, parses the result, then sends
+    /// `notifications/initialized`. Returns a fully-initialized `McpClient`.
+    async fn initialize_handshake(
+        server_id: String,
+        server_name: String,
+        transport: Box<dyn McpTransport>,
+        status: Arc<RwLock<McpClientStatus>>,
+    ) -> Result<Self, PylosError> {
         let init_params = serde_json::json!({
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {},
@@ -71,7 +135,6 @@ impl McpClient {
                 PylosError::Internal(format!("Failed to parse initialize result: {}", e))
             })?,
             None => {
-                // Check if there was a JSON-RPC error
                 if let Some(err) = init_response.error {
                     return Err(PylosError::ProviderError {
                         provider: server_name,

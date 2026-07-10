@@ -2993,6 +2993,7 @@ dependencies = [
  "aws-sdk-bedrockruntime",
  "aws-sdk-sts",
  "aws-smithy-types",
+ "axum",
  "eventsource-stream",
  "fastrand",
  "futures",
@@ -3002,7 +3003,10 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-stream",
  "tracing",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
