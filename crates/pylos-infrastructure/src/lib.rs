@@ -1,3 +1,4 @@
+pub mod mcp_client;
 pub mod providers;
 
 pub use providers::AnthropicProvider;
