@@ -1,6 +1,7 @@
 pub mod mcp_client;
 pub mod providers;
 
+pub use mcp_client::McpClientManager;
 pub use providers::AnthropicProvider;
 pub use providers::AzureProvider;
 pub use providers::BedrockProvider;

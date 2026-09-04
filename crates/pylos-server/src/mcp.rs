@@ -4,7 +4,10 @@ use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::state::AppState;
-use pylos_core::domain::mcp_server::{McpServer, McpServerStatus, McpServerType, McpTransportConfig};
+use pylos_core::domain::mcp_server::{
+    McpServer, McpServerStatus, McpServerType, McpTransportConfig,
+};
+use pylos_application::ToolSource;
 
 #[derive(Debug, Deserialize)]
 pub struct CreateMcpServerRequest {
@@ -147,11 +150,36 @@ pub async fn create_mcp_server(
     };
 
     match state.mcp_server_store.create(&server).await {
-        Ok(created) => (
-            StatusCode::CREATED,
-            Json(json!(server_to_response(created))),
-        )
-            .into_response(),
+        Ok(created) => {
+            // If created with Active status and transport_config, connect immediately
+            if created.status == McpServerStatus::Active && created.transport_config.is_some() {
+                match state.mcp_client_manager.connect(&created).await {
+                    Ok(tools) => {
+                        state
+                            .tool_registry
+                            .register_tools(
+                                &created.id,
+                                &created.name,
+                                tools,
+                                ToolSource::Mcp,
+                            )
+                            .await;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            server_id = %created.id,
+                            error = %e,
+                            "Failed to connect MCP server after creation"
+                        );
+                    }
+                }
+            }
+            (
+                StatusCode::CREATED,
+                Json(json!(server_to_response(created))),
+            )
+                .into_response()
+        }
         Err(e) => internal_err(e.to_string()).into_response(),
     }
 }
@@ -208,7 +236,36 @@ pub async fn update_mcp_server(
     };
 
     match state.mcp_server_store.update(&updated).await {
-        Ok(saved) => (StatusCode::OK, Json(json!(server_to_response(saved)))).into_response(),
+        Ok(saved) => {
+            // Handle lifecycle transitions
+            let was_active = existing.status == McpServerStatus::Active;
+            let is_active = saved.status == McpServerStatus::Active;
+
+            if !was_active && is_active && saved.transport_config.is_some() {
+                // Transitioning to active — connect
+                match state.mcp_client_manager.connect(&saved).await {
+                    Ok(tools) => {
+                        state
+                            .tool_registry
+                            .register_tools(&saved.id, &saved.name, tools, ToolSource::Mcp)
+                            .await;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            server_id = %saved.id,
+                            error = %e,
+                            "Failed to connect MCP server after update"
+                        );
+                    }
+                }
+            } else if was_active && !is_active {
+                // Transitioning to inactive/error — disconnect
+                state.mcp_client_manager.disconnect(&saved.id).await;
+                state.tool_registry.unregister_server(&saved.id).await;
+            }
+
+            (StatusCode::OK, Json(json!(server_to_response(saved)))).into_response()
+        }
         Err(e) => internal_err(e.to_string()).into_response(),
     }
 }
@@ -217,6 +274,10 @@ pub async fn delete_mcp_server(
     State(state): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
+    // Disconnect before deleting (no-op if not connected)
+    state.mcp_client_manager.disconnect(&id).await;
+    state.tool_registry.unregister_server(&id).await;
+
     match state.mcp_server_store.delete(&id).await {
         Ok(_) => (StatusCode::OK, Json(json!({"deleted": true}))).into_response(),
         Err(e) => match &e {
@@ -235,7 +296,27 @@ pub async fn activate_mcp_server(
         .set_status(&id, &McpServerStatus::Active)
         .await
     {
-        Ok(server) => (StatusCode::OK, Json(json!(server_to_response(server)))).into_response(),
+        Ok(server) => {
+            // Connect after activation
+            if server.transport_config.is_some() {
+                match state.mcp_client_manager.connect(&server).await {
+                    Ok(tools) => {
+                        state
+                            .tool_registry
+                            .register_tools(&server.id, &server.name, tools, ToolSource::Mcp)
+                            .await;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            server_id = %server.id,
+                            error = %e,
+                            "Failed to connect MCP server after activation"
+                        );
+                    }
+                }
+            }
+            (StatusCode::OK, Json(json!(server_to_response(server)))).into_response()
+        }
         Err(e) => match &e {
             pylos_core::error::PylosError::NotFound(_) => not_found(e.to_string()).into_response(),
             _ => internal_err(e.to_string()).into_response(),
@@ -247,6 +328,10 @@ pub async fn deactivate_mcp_server(
     State(state): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
+    // Disconnect before deactivation
+    state.mcp_client_manager.disconnect(&id).await;
+    state.tool_registry.unregister_server(&id).await;
+
     match state
         .mcp_server_store
         .set_status(&id, &McpServerStatus::Inactive)

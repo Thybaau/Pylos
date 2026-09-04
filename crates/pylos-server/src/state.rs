@@ -5,9 +5,11 @@ use pylos_application::{
     BudgetPlugin, BudgetStore, ConfigStore, GuardrailsPlugin, InferenceOrchestrator, LogStore,
     McpServerStore, ModelCatalog, OrganizationStore, OtelConfig, PgLogStore, PrefixCachePlugin,
     RateLimitPlugin, RateLimitStore, SearchToolStore, SemanticCachePlugin, StructuredOutputPlugin,
-    VirtualKeyStore,
+    ToolRegistry, ToolSource, VirtualKeyStore,
 };
+use pylos_core::domain::mcp_server::McpServerStatus;
 use pylos_core::domain::traits::{LlmPlugin, Provider};
+use pylos_infrastructure::McpClientManager;
 
 use crate::metrics::Metrics;
 
@@ -128,6 +130,8 @@ pub struct AppState {
     pub org_store: Arc<OrganizationStore>,
     pub search_tool_store: Arc<SearchToolStore>,
     pub mcp_server_store: Arc<McpServerStore>,
+    pub mcp_client_manager: Arc<McpClientManager>,
+    pub tool_registry: Arc<ToolRegistry>,
     pub admin_key_hash: Arc<tokio::sync::RwLock<Option<String>>>,
     pub setup_required: Arc<tokio::sync::RwLock<bool>>,
     pub google_client_id: Option<String>,
@@ -743,6 +747,49 @@ impl AppState {
         let queue_timeout_ms = cfg.server.queuing.queue_timeout_ms;
         let inference_semaphore = Arc::new(tokio::sync::Semaphore::new(max_concurrency));
 
+        // MCP Client Manager & Tool Registry — bootstrap active servers
+        let tool_registry = Arc::new(ToolRegistry::new());
+        let mcp_client_manager = Arc::new(McpClientManager::new());
+
+        // Connect all active servers with transport_config at startup
+        match mcp_server_store.list().await {
+            Ok(servers) => {
+                let active_servers: Vec<_> = servers
+                    .into_iter()
+                    .filter(|s| {
+                        s.status == McpServerStatus::Active && s.transport_config.is_some()
+                    })
+                    .collect();
+
+                if !active_servers.is_empty() {
+                    tracing::info!(
+                        count = active_servers.len(),
+                        "Bootstrapping MCP client connections"
+                    );
+                    let results = mcp_client_manager.bootstrap(active_servers).await;
+                    for (server_id, tools) in results {
+                        // We need the server name for registration — look it up
+                        if let Ok(server) = mcp_server_store.get(&server_id).await {
+                            tool_registry
+                                .register_tools(
+                                    &server_id,
+                                    &server.name,
+                                    tools,
+                                    ToolSource::Mcp,
+                                )
+                                .await;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "Failed to list MCP servers for bootstrap (continuing without MCP)"
+                );
+            }
+        }
+
         let env_key = std::env::var("PYLOS_ADMIN_KEY").ok();
         let (resolved_hash, resolved_setup) = if let Some(key) = env_key {
             if !key.trim().is_empty() {
@@ -777,6 +824,8 @@ impl AppState {
             org_store,
             search_tool_store,
             mcp_server_store,
+            mcp_client_manager,
+            tool_registry,
             admin_key_hash,
             setup_required,
             google_client_id: std::env::var("GOOGLE_CLIENT_ID").ok(),

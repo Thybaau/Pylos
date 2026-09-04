@@ -22,6 +22,7 @@ pub mod prefix_cache;
 pub mod prompt_registry;
 pub mod search_tool_store;
 pub mod structured_output;
+pub mod tool_registry;
 pub mod use_cases;
 pub mod virtual_key_store;
 
@@ -53,6 +54,7 @@ pub use rate_limit_store::{RateLimitPlugin, RateLimitStatus, RateLimitStore};
 pub use semantic_cache::SemanticCachePlugin;
 
 pub use structured_output::StructuredOutputPlugin;
+pub use tool_registry::{RegisteredTool, ToolRegistry, ToolSource};
 pub use use_cases::InferenceOrchestrator;
 
 pub fn init() {

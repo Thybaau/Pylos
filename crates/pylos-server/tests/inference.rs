@@ -8,7 +8,7 @@ use tower::ServiceExt; // for oneshot
 
 use pylos_application::{
     BudgetStore, ConfigStore, InferenceOrchestrator, LogStore, ModelCatalog, OrganizationStore,
-    RateLimitStore, SearchToolStore, SystemPromptStore,
+    RateLimitStore, SearchToolStore, SystemPromptStore, ToolRegistry,
 };
 use pylos_core::domain::openai::{
     ChatCompletionChoice, ChatCompletionMessage, ChatCompletionResponse, MessageRole, Usage,
@@ -19,6 +19,7 @@ use pylos_core::domain::request::{
 };
 use pylos_core::domain::traits::{ChunkStream, Provider};
 use pylos_core::error::PylosError;
+use pylos_infrastructure::McpClientManager;
 use pylos_server::metrics::Metrics;
 use pylos_server::routes::create_router;
 use pylos_server::state::{AppState, LogStoreVariant};
@@ -172,6 +173,8 @@ async fn test_chat_completions_unary() {
                 .await
                 .unwrap(),
         ),
+        mcp_client_manager: Arc::new(McpClientManager::new()),
+        tool_registry: Arc::new(ToolRegistry::new()),
         admin_key_hash: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         setup_required: std::sync::Arc::new(tokio::sync::RwLock::new(false)),
         google_client_id: None,
@@ -259,6 +262,8 @@ async fn test_chat_completions_stream() {
                 .await
                 .unwrap(),
         ),
+        mcp_client_manager: Arc::new(McpClientManager::new()),
+        tool_registry: Arc::new(ToolRegistry::new()),
         admin_key_hash: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         setup_required: std::sync::Arc::new(tokio::sync::RwLock::new(false)),
         google_client_id: None,
@@ -354,6 +359,8 @@ async fn test_image_generations() {
                 .await
                 .unwrap(),
         ),
+        mcp_client_manager: Arc::new(McpClientManager::new()),
+        tool_registry: Arc::new(ToolRegistry::new()),
         admin_key_hash: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         setup_required: std::sync::Arc::new(tokio::sync::RwLock::new(false)),
         google_client_id: None,
@@ -515,6 +522,8 @@ async fn test_a2a_allowed_models_routing() {
                 .await
                 .unwrap(),
         ),
+        mcp_client_manager: Arc::new(McpClientManager::new()),
+        tool_registry: Arc::new(ToolRegistry::new()),
         admin_key_hash: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         setup_required: std::sync::Arc::new(tokio::sync::RwLock::new(false)),
         google_client_id: None,
@@ -713,6 +722,8 @@ async fn test_semantic_caching_flow() {
                 .await
                 .unwrap(),
         ),
+        mcp_client_manager: Arc::new(McpClientManager::new()),
+        tool_registry: Arc::new(ToolRegistry::new()),
         admin_key_hash: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         setup_required: std::sync::Arc::new(tokio::sync::RwLock::new(false)),
         google_client_id: None,
@@ -868,6 +879,8 @@ async fn test_structured_outputs_validation() {
                 .await
                 .unwrap(),
         ),
+        mcp_client_manager: Arc::new(McpClientManager::new()),
+        tool_registry: Arc::new(ToolRegistry::new()),
         admin_key_hash: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         setup_required: std::sync::Arc::new(tokio::sync::RwLock::new(false)),
         google_client_id: None,
@@ -999,6 +1012,8 @@ async fn test_inference_queuing_and_timeout() {
                 .await
                 .unwrap(),
         ),
+        mcp_client_manager: Arc::new(McpClientManager::new()),
+        tool_registry: Arc::new(ToolRegistry::new()),
         admin_key_hash: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         setup_required: std::sync::Arc::new(tokio::sync::RwLock::new(false)),
         google_client_id: None,
